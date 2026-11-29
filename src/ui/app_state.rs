@@ -76,6 +76,10 @@ pub struct AppState {
     // Stats
     pub stats: Option<StatsSummary>,
 
+    // Audio & Image Platform
+    pub audio: crate::audio::AudioPlayer,
+    pub images: crate::image::ImageManager,
+
     // Feedback Toast
     pub toast: Option<(String, Instant)>,
 }
@@ -88,6 +92,8 @@ impl AppState {
             theme: Theme::default(),
             current_screen: Screen::Menu,
             should_quit: false,
+            audio: crate::audio::AudioPlayer::new(),
+            images: crate::image::ImageManager::new(),
             menu_index: 0,
             mode_index: 0,
             selected_mode: CardDirection::PtToEn,
@@ -267,6 +273,11 @@ impl AppState {
         self.session_correct = 0;
         self.session_wrong = 0;
         self.current_screen = Screen::Review;
+
+        if let Some(first_card) = self.study_cards.first() {
+            self.audio.play_word(&first_card.word.english);
+        }
+
         Ok(true)
     }
 
@@ -310,9 +321,13 @@ impl AppState {
         self.eval_result = None;
 
         if self.study_index >= self.study_cards.len() {
+            self.audio.stop();
             self.set_toast("Session completed! Great work!");
             self.current_screen = Screen::Menu;
         } else {
+            if let Some(next_card) = self.study_cards.get(self.study_index) {
+                self.audio.play_word(&next_card.word.english);
+            }
             self.current_screen = Screen::Review;
         }
     }

@@ -20,7 +20,7 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
             Constraint::Length(3), // Mode box
             Constraint::Length(5), // Prompt box with CEFR badge
             Constraint::Length(3), // Answer input box
-            Constraint::Min(6),    // Evaluation details or instructions
+            Constraint::Min(8),    // Evaluation details, Audio & Image Platform
             Constraint::Length(2), // Footer
         ])
         .split(size);
@@ -28,9 +28,9 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
     let main_width = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
-            Constraint::Percentage(14),
-            Constraint::Percentage(72),
-            Constraint::Percentage(14),
+            Constraint::Percentage(12),
+            Constraint::Percentage(76),
+            Constraint::Percentage(12),
         ])
         .split(size)[1];
 
@@ -115,9 +115,9 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
 
     // Badge in top right corner of prompt box
     let badge_rect = Rect::new(
-        prompt_area.x + prompt_area.width - 12,
+        prompt_area.x + prompt_area.width.saturating_sub(13),
         prompt_area.y,
-        11,
+        12,
         1,
     );
     let badge_p = Paragraph::new(Span::styled(
@@ -141,7 +141,10 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
     let input_p = Paragraph::new(format!(" {}{}", state.user_answer, cursor)).block(input_block);
     f.render_widget(input_p, input_area);
 
-    // 5. Evaluation Details or Helper
+    let (audio_status_text, audio_hint_text) = state.audio.status_text();
+    let visual_icon = state.images.get_visual_icon(&card.word.english, card.word.cefr_level);
+
+    // 5. Evaluation Details or Audio/Image Study Platform
     if state.current_screen == Screen::Evaluation {
         if let Some(eval) = &state.eval_result {
             let (status_text, status_color) = match eval {
@@ -154,6 +157,7 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
                 .direction(Direction::Vertical)
                 .constraints([
                     Constraint::Length(5), // Word card & translations
+                    Constraint::Length(3), // Audio & Image Platform bar
                     Constraint::Length(3), // SM-2 Recall Rating Bar
                 ])
                 .split(eval_area);
@@ -184,6 +188,22 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
 
             let card_p = Paragraph::new(card_lines).block(card_block);
             f.render_widget(card_p, eval_chunks[0]);
+
+            // Audio & Image Control bar during Evaluation
+            let media_line = Line::from(vec![
+                Span::styled(format!(" {} ", audio_status_text), Style::default().fg(state.theme.accent).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("{}   ", audio_hint_text), Style::default().fg(state.theme.muted)),
+                Span::styled("│   [ 🖼 Imagem: Local / Online ]  ", Style::default().fg(state.theme.accent_secondary).add_modifier(Modifier::BOLD)),
+                Span::styled("(i: Abrir Foto no Visualizador)", Style::default().fg(state.theme.muted)),
+            ]).alignment(Alignment::Center);
+
+            let media_block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(state.theme.border))
+                .title(Span::styled(" Plataforma de Áudio & Imagem ", Style::default().fg(state.theme.accent_secondary)));
+            let media_p = Paragraph::new(media_line).block(media_block);
+            f.render_widget(media_p, eval_chunks[1]);
 
             // Rating Bar
             let grades = [
@@ -225,27 +245,44 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
                 .title(Span::styled(" Rate your recall ", Style::default().fg(state.theme.accent)));
 
             let rating_p = Paragraph::new(Line::from(grade_spans).alignment(Alignment::Center)).block(rating_block);
-            f.render_widget(rating_p, eval_chunks[1]);
+            f.render_widget(rating_p, eval_chunks[2]);
         }
     } else {
-        let help_text = vec![
-            Line::from(""),
-            Line::from(vec![
-                Span::styled("Type your answer and press Enter to check", Style::default().fg(state.theme.muted)),
-            ]).alignment(Alignment::Center),
-        ];
-        let help_p = Paragraph::new(help_text);
-        f.render_widget(help_p, eval_area);
+        // Review Screen: Show Audio indicator + Visual icon representation + Image controls
+        let mut visual_lines = Vec::new();
+        for line in visual_icon {
+            visual_lines.push(Line::from(Span::styled(*line, Style::default().fg(state.theme.accent_secondary))).alignment(Alignment::Center));
+        }
+
+        visual_lines.push(Line::from(""));
+        visual_lines.push(Line::from(vec![
+            Span::styled(format!(" {} ", audio_status_text), Style::default().fg(state.theme.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("(Ctrl+P: Pausar | Ctrl+R: Repetir)   "), Style::default().fg(state.theme.muted)),
+            Span::styled("│   [ 🖼 Imagem Local ] (Ctrl+I / F4: Abrir Foto)", Style::default().fg(state.theme.accent_secondary)),
+        ]).alignment(Alignment::Center));
+
+        visual_lines.push(Line::from(vec![
+            Span::styled("Digite a resposta e pressione Enter para validar", Style::default().fg(state.theme.muted)),
+        ]).alignment(Alignment::Center));
+
+        let visual_block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(state.theme.border))
+            .title(Span::styled(" Áudio & Representação Visual ", Style::default().fg(state.theme.accent)));
+
+        let visual_p = Paragraph::new(visual_lines).block(visual_block);
+        f.render_widget(visual_p, eval_area);
     }
 
     // 6. Footer Navigation
     let footer_spans = if state.current_screen == Screen::Review {
         vec![
-            Span::styled("Enter Submit  •  Esc Skip / Menu", Style::default().fg(state.theme.muted)),
+            Span::styled("Enter: Enviar  •  Ctrl+P: Pausar Áudio  •  Ctrl+R: Repetir  •  Ctrl+I / F4: Ver Imagem  •  Esc: Menu", Style::default().fg(state.theme.muted)),
         ]
     } else {
         vec![
-            Span::styled("←/h →/l Select Grade  •  0-5 Grade  •  Enter Confirm  •  y Yank  •  i Oxford Dict  •  Esc Menu", Style::default().fg(state.theme.muted)),
+            Span::styled("←/h →/l: Nota  •  0-5: Selecionar  •  Enter: Confirmar  •  p: Pausar  •  r: Repetir  •  i: Ver Imagem  •  y: Copiar  •  Esc: Menu", Style::default().fg(state.theme.muted)),
         ]
     };
     let footer_p = Paragraph::new(Line::from(footer_spans).alignment(Alignment::Center));

@@ -140,7 +140,38 @@ fn handle_select_content_keys(state: &mut AppState, key: KeyEvent) {
 }
 
 fn handle_review_keys(state: &mut AppState, key: KeyEvent) {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        match key.code {
+            KeyCode::Char('p') => {
+                state.audio.toggle_pause();
+                return;
+            }
+            KeyCode::Char('r') => {
+                state.audio.replay();
+                return;
+            }
+            KeyCode::Char('i') => {
+                if let Some(card) = state.study_cards.get(state.study_index) {
+                    state.images.open_image(&card.word.english);
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+
     match key.code {
+        KeyCode::F(2) => {
+            state.audio.toggle_pause();
+        }
+        KeyCode::F(3) => {
+            state.audio.replay();
+        }
+        KeyCode::F(4) => {
+            if let Some(card) = state.study_cards.get(state.study_index) {
+                state.images.open_image(&card.word.english);
+            }
+        }
         KeyCode::Char(c) => {
             state.user_answer.push(c);
         }
@@ -153,6 +184,7 @@ fn handle_review_keys(state: &mut AppState, key: KeyEvent) {
             }
         }
         KeyCode::Esc => {
+            state.audio.stop();
             state.current_screen = Screen::Menu;
         }
         _ => {}
@@ -167,11 +199,26 @@ fn handle_eval_keys(state: &mut AppState, key: KeyEvent) {
         KeyCode::Right | KeyCode::Char('l') => {
             state.selected_grade = (state.selected_grade + 1).min(5);
         }
+        KeyCode::Char('p') | KeyCode::Char('P') | KeyCode::F(2) => {
+            state.audio.toggle_pause();
+        }
+        KeyCode::Char('r') | KeyCode::Char('R') | KeyCode::F(3) => {
+            state.audio.replay();
+        }
+        KeyCode::Char('i') | KeyCode::Char('I') | KeyCode::F(4) => {
+            if let Some(card) = state.study_cards.get(state.study_index) {
+                state.images.open_image(&card.word.english);
+            }
+        }
         KeyCode::Char(c @ '0'..='5') => {
             state.selected_grade = c.to_digit(10).unwrap_or(4) as u8;
         }
         KeyCode::Enter => {
             state.confirm_grade();
+        }
+        KeyCode::Esc => {
+            state.audio.stop();
+            state.current_screen = Screen::Menu;
         }
         KeyCode::Char('y') => {
             // Yank to clipboard
@@ -184,16 +231,13 @@ fn handle_eval_keys(state: &mut AppState, key: KeyEvent) {
                 }
             }
         }
-        KeyCode::Char('i') => {
+        KeyCode::Char('o') | KeyCode::Char('O') => {
             // Open in Oxford Learner's Dictionary
             if let Some(card) = state.study_cards.get(state.study_index) {
                 if open_oxford_in_browser(&card.word.english).is_ok() {
                     state.set_toast("Opened in Oxford Learner's Dictionary!");
                 }
             }
-        }
-        KeyCode::Esc => {
-            state.current_screen = Screen::Menu;
         }
         _ => {}
     }
