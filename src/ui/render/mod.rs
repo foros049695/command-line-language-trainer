@@ -18,6 +18,8 @@ use ratatui::{
 use crate::ui::app_state::{AppState, Screen};
 
 pub fn render_app(f: &mut Frame, state: &AppState) {
+    state.pending_kitty_image.replace(None);
+
     match state.current_screen {
         Screen::Menu => menu::render_menu(f, state),
         Screen::SelectMode => study_mode::render_study_mode(f, state),

@@ -89,4 +89,21 @@ mod tests {
         let study = db.get_study_cards(CardDirection::PtToEn, &levels, &decks, 10).unwrap();
         assert!(!study.is_empty());
     }
+
+    #[test]
+    fn test_image_manager_and_kitty() {
+        use clt::image::ImageManager;
+
+        // Abstract words filtering
+        assert!(ImageManager::is_abstract_word("about"));
+        assert!(ImageManager::is_abstract_word("because"));
+        assert!(ImageManager::is_abstract_word("yes"));
+        assert!(!ImageManager::is_abstract_word("mountain biking"));
+        assert!(!ImageManager::is_abstract_word("traditional"));
+        assert!(!ImageManager::is_abstract_word("apple"));
+
+        let mgr = ImageManager::new();
+        let path = mgr.get_image_path("mountain biking");
+        assert!(path.to_str().unwrap().ends_with("mountain biking.jpg"));
+    }
 }

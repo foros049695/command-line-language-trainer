@@ -142,6 +142,10 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
     f.render_widget(input_p, input_area);
 
     let has_image = state.images.has_image(&card.word.english);
+    if !has_image && !crate::image::ImageManager::is_abstract_word(&card.word.english) {
+        state.images.prefetch_async(vec![card.word.english.clone()]);
+    }
+    let is_kitty = crate::image::ImageManager::supports_kitty_graphics();
     let (audio_status_text, _audio_hint_text) = state.audio.status_text();
 
     // 5. Evaluation Details or Audio/Image Study Platform
@@ -192,11 +196,27 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
                 Span::styled(format!("  {}  ", card.word.definition), Style::default().fg(state.theme.accent_secondary)),
             ]).alignment(Alignment::Center));
 
-            // 3. Inline photorealistic image preview (if image exists)
+            // 3. Inline high-resolution image preview
             if has_image {
-                let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, img_w, img_h);
-                for il in img_lines {
-                    card_lines.push(il.alignment(Alignment::Center));
+                let img_path = state.images.get_image_path(&card.word.english);
+                if is_kitty {
+                    let col = eval_chunks[0].x + (eval_chunks[0].width.saturating_sub(img_w)) / 2 + 1;
+                    let row = eval_chunks[0].y + 4;
+                    state.pending_kitty_image.replace(Some(crate::image::KittyImagePlacement {
+                        path: img_path,
+                        col,
+                        row,
+                        cols: img_w,
+                        rows: img_h,
+                    }));
+                    for _ in 0..img_h {
+                        card_lines.push(Line::from(""));
+                    }
+                } else {
+                    let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, img_w, img_h);
+                    for il in img_lines {
+                        card_lines.push(il.alignment(Alignment::Center));
+                    }
                 }
             }
 
@@ -294,11 +314,28 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
         let mut visual_widget_lines = Vec::new();
 
         if has_image {
+            let img_path = state.images.get_image_path(&card.word.english);
             let img_h = eval_area.height.saturating_sub(6).min(18).max(8);
             let img_w = eval_area.width.saturating_sub(12).min(68).max(30);
-            let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, img_w, img_h);
-            for line in img_lines {
-                visual_widget_lines.push(line.alignment(Alignment::Center));
+
+            if is_kitty {
+                let col = eval_area.x + (eval_area.width.saturating_sub(img_w)) / 2 + 1;
+                let row = eval_area.y + 2;
+                state.pending_kitty_image.replace(Some(crate::image::KittyImagePlacement {
+                    path: img_path,
+                    col,
+                    row,
+                    cols: img_w,
+                    rows: img_h,
+                }));
+                for _ in 0..img_h {
+                    visual_widget_lines.push(Line::from(""));
+                }
+            } else {
+                let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, img_w, img_h);
+                for line in img_lines {
+                    visual_widget_lines.push(line.alignment(Alignment::Center));
+                }
             }
             visual_widget_lines.push(Line::from(""));
         }

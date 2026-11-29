@@ -30,6 +30,33 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
     while !state.should_quit {
         terminal.draw(|f| render_app(f, &state))?;
 
+        if crate::image::ImageManager::supports_kitty_graphics() {
+            let pending = state.pending_kitty_image.borrow().clone();
+            match pending {
+                Some(req) => {
+                    let need_render = match &state.rendered_kitty_image {
+                        Some((p, c, r, w, h)) => {
+                            p != &req.path || *c != req.col || *r != req.row || *w != req.cols || *h != req.rows
+                        }
+                        None => true,
+                    };
+                    if need_render {
+                        let _ = crate::image::ImageManager::clear_kitty_graphics();
+                        let _ = crate::image::ImageManager::render_kitty_image(
+                            &req.path, req.col, req.row, req.cols, req.rows,
+                        );
+                        state.rendered_kitty_image = Some((req.path, req.col, req.row, req.cols, req.rows));
+                    }
+                }
+                None => {
+                    if state.rendered_kitty_image.is_some() {
+                        let _ = crate::image::ImageManager::clear_kitty_graphics();
+                        state.rendered_kitty_image = None;
+                    }
+                }
+            }
+        }
+
         let timeout = tick_rate
             .checked_sub(last_tick.elapsed())
             .unwrap_or_else(|| Duration::from_secs(0));
@@ -47,6 +74,7 @@ pub fn run_tui(mut state: AppState) -> Result<()> {
         }
     }
 
+    let _ = crate::image::ImageManager::clear_kitty_graphics();
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;

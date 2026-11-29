@@ -80,6 +80,10 @@ pub struct AppState {
     pub audio: crate::audio::AudioPlayer,
     pub images: crate::image::ImageManager,
 
+    // High-Resolution Kitty Graphics Protocol
+    pub pending_kitty_image: std::cell::RefCell<Option<crate::image::KittyImagePlacement>>,
+    pub rendered_kitty_image: Option<(std::path::PathBuf, u16, u16, u16, u16)>,
+
     // Feedback Toast
     pub toast: Option<(String, Instant)>,
 }
@@ -94,6 +98,8 @@ impl AppState {
             should_quit: false,
             audio: crate::audio::AudioPlayer::new(),
             images: crate::image::ImageManager::new(),
+            pending_kitty_image: std::cell::RefCell::new(None),
+            rendered_kitty_image: None,
             menu_index: 0,
             mode_index: 0,
             selected_mode: CardDirection::PtToEn,
@@ -285,6 +291,10 @@ impl AppState {
             self.audio.play_word(&first_card.word.english);
         }
 
+        // Prefetch images for all session cards in the background
+        let session_words: Vec<String> = self.study_cards.iter().map(|c| c.word.english.clone()).collect();
+        self.images.prefetch_async(session_words);
+
         Ok(true)
     }
 
@@ -334,6 +344,9 @@ impl AppState {
         } else {
             if let Some(next_card) = self.study_cards.get(self.study_index) {
                 self.audio.play_word(&next_card.word.english);
+                if !self.images.has_image(&next_card.word.english) {
+                    self.images.prefetch_async(vec![next_card.word.english.clone()]);
+                }
             }
             self.current_screen = Screen::Review;
         }

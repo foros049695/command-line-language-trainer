@@ -1,9 +1,21 @@
+use anyhow::Result;
 use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
 };
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KittyImagePlacement {
+    pub path: PathBuf,
+    pub col: u16,
+    pub row: u16,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Clone)]
 pub struct ImageManager {
     image_dir: PathBuf,
 }
@@ -34,7 +46,7 @@ impl ImageManager {
             "us", "very", "was", "we", "well", "were", "what", "when", "where", "which", "while", "who", "whom",
             "whose", "why", "will", "with", "within", "without", "would", "yes", "yet", "you", "your"
         ];
-        ABSTRACT_WORDS.contains(&clean.as_str())
+        ABSTRACT_WORDS.contains(&clean.as_str()) || clean.len() <= 2
     }
 
     pub fn get_image_path(&self, word: &str) -> PathBuf {
@@ -65,6 +77,15 @@ impl ImageManager {
         }
     }
 
+    pub fn prefetch_async(&self, words: Vec<String>) {
+        let mgr = self.clone();
+        std::thread::spawn(move || {
+            for w in words {
+                let _ = mgr.ensure_image_downloaded(&w);
+            }
+        });
+    }
+
     /// Tries to fetch a real photo for the word from Wikipedia or Wikimedia Commons if not cached locally.
     pub fn ensure_image_downloaded(&self, word: &str) -> bool {
         if Self::is_abstract_word(word) {
@@ -77,54 +98,72 @@ impl ImageManager {
         let clean = word.trim().to_lowercase();
         let target = self.get_image_path(&clean);
 
-        // Try Wikipedia Page Summary
-        let wiki_url = format!("https://en.wikipedia.org/api/rest_v1/page/summary/{}", clean);
-        if let Ok(resp) = ureq::get(&wiki_url)
-            .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project; mailto:contact@nix.project)")
-            .timeout(std::time::Duration::from_secs(3))
-            .call()
-        {
-            if let Ok(json) = resp.into_json::<serde_json::Value>() {
-                if let Some(src) = json["thumbnail"]["source"].as_str().or_else(|| json["originalimage"]["source"].as_str()) {
-                    if let Ok(img_resp) = ureq::get(src)
-                        .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project)")
-                        .timeout(std::time::Duration::from_secs(4))
-                        .call()
-                    {
-                        let mut bytes = Vec::new();
-                        if img_resp.into_reader().read_to_end(&mut bytes).is_ok() && bytes.len() > 1000 {
-                            if std::fs::write(&target, &bytes).is_ok() {
-                                return true;
+        let mut candidates = vec![clean.clone()];
+        if clean.contains(' ') {
+            let parts: Vec<&str> = clean.split_whitespace().collect();
+            if let Some(first) = parts.first() {
+                candidates.push(first.to_string());
+            }
+            if let Some(last) = parts.last() {
+                candidates.push(last.to_string());
+            }
+        }
+        if clean.ends_with("ing") && clean.len() > 4 {
+            candidates.push(clean[..clean.len() - 3].to_string());
+        }
+
+        for cand in candidates {
+            // 1. Wikipedia Summary
+            let wiki_slug = cand.replace(' ', "_");
+            let wiki_url = format!("https://en.wikipedia.org/api/rest_v1/page/summary/{}", wiki_slug);
+            if let Ok(resp) = ureq::get(&wiki_url)
+                .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project; mailto:contact@nix.project)")
+                .timeout(std::time::Duration::from_secs(3))
+                .call()
+            {
+                if let Ok(json) = resp.into_json::<serde_json::Value>() {
+                    if let Some(src) = json["thumbnail"]["source"].as_str().or_else(|| json["originalimage"]["source"].as_str()) {
+                        if let Ok(img_resp) = ureq::get(src)
+                            .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project)")
+                            .timeout(std::time::Duration::from_secs(4))
+                            .call()
+                        {
+                            let mut bytes = Vec::new();
+                            if std::io::Read::read_to_end(&mut img_resp.into_reader(), &mut bytes).is_ok() && bytes.len() > 1000 {
+                                if std::fs::write(&target, &bytes).is_ok() {
+                                    return true;
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Try Wikimedia Commons search
-        let commons_url = format!(
-            "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrnamespace=6&gsrlimit=1&prop=imageinfo&iiprop=url&iiurlwidth=500&format=json",
-            clean
-        );
-        if let Ok(resp) = ureq::get(&commons_url)
-            .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project)")
-            .timeout(std::time::Duration::from_secs(3))
-            .call()
-        {
-            if let Ok(json) = resp.into_json::<serde_json::Value>() {
-                if let Some(pages) = json["query"]["pages"].as_object() {
-                    for (_k, v) in pages {
-                        if let Some(thumb) = v["imageinfo"][0]["thumburl"].as_str().or_else(|| v["imageinfo"][0]["url"].as_str()) {
-                            if let Ok(img_resp) = ureq::get(thumb)
-                                .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project)")
-                                .timeout(std::time::Duration::from_secs(4))
-                                .call()
-                            {
-                                let mut bytes = Vec::new();
-                                if img_resp.into_reader().read_to_end(&mut bytes).is_ok() && bytes.len() > 1000 {
-                                    if std::fs::write(&target, &bytes).is_ok() {
-                                        return true;
+            // 2. Wikimedia Commons search
+            let comm_query = cand.replace(' ', "+");
+            let commons_url = format!(
+                "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrnamespace=6&gsrlimit=1&prop=imageinfo&iiprop=url&iiurlwidth=600&format=json",
+                comm_query
+            );
+            if let Ok(resp) = ureq::get(&commons_url)
+                .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project)")
+                .timeout(std::time::Duration::from_secs(3))
+                .call()
+            {
+                if let Ok(json) = resp.into_json::<serde_json::Value>() {
+                    if let Some(pages) = json["query"]["pages"].as_object() {
+                        for (_k, v) in pages {
+                            if let Some(thumb) = v["imageinfo"][0]["thumburl"].as_str().or_else(|| v["imageinfo"][0]["url"].as_str()) {
+                                if let Ok(img_resp) = ureq::get(thumb)
+                                    .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project)")
+                                    .timeout(std::time::Duration::from_secs(4))
+                                    .call()
+                                {
+                                    let mut bytes = Vec::new();
+                                    if std::io::Read::read_to_end(&mut img_resp.into_reader(), &mut bytes).is_ok() && bytes.len() > 1000 {
+                                        if std::fs::write(&target, &bytes).is_ok() {
+                                            return true;
+                                        }
                                     }
                                 }
                             }
@@ -135,6 +174,128 @@ impl ImageManager {
         }
 
         false
+    }
+
+    /// Checks if current terminal supports high-resolution Kitty Graphics Protocol
+    pub fn supports_kitty_graphics() -> bool {
+        if std::env::var("KITTY_WINDOW_ID").is_ok() {
+            return true;
+        }
+        if let Ok(term) = std::env::var("TERM") {
+            if term.contains("kitty") || term.contains("ghostty") || term.contains("wezterm") {
+                return true;
+            }
+        }
+        if let Ok(prog) = std::env::var("TERM_PROGRAM") {
+            if prog.contains("kitty") || prog.contains("ghostty") || prog.contains("WezTerm") {
+                return true;
+            }
+        }
+        Self::is_kitty_ancestor()
+    }
+
+    fn is_kitty_ancestor() -> bool {
+        let mut pid = std::process::id();
+        for _ in 0..10 {
+            let stat_path = format!("/proc/{}/stat", pid);
+            if let Ok(content) = std::fs::read_to_string(&stat_path) {
+                let parts: Vec<&str> = content.split_whitespace().collect();
+                if parts.len() > 3 {
+                    let comm = parts[1];
+                    if comm.contains("kitty") {
+                        return true;
+                    }
+                    if let Ok(ppid) = parts[3].parse::<u32>() {
+                        if ppid <= 1 {
+                            break;
+                        }
+                        pid = ppid;
+                        continue;
+                    }
+                }
+            }
+            break;
+        }
+        false
+    }
+
+    /// Renders a crisp high-resolution image using Kitty Graphics Protocol directly inside terminal cell area
+    pub fn render_kitty_image(path: &Path, col: u16, row: u16, cols: u16, rows: u16) -> Result<()> {
+        if !path.exists() {
+            return Ok(());
+        }
+
+        let dyn_img = match image::open(path) {
+            Ok(img) => img,
+            Err(_) => return Ok(()),
+        };
+
+        let max_px_w = (cols as u32 * 20).clamp(320, 800);
+        let max_px_h = (rows as u32 * 40).clamp(240, 600);
+        let resized = dyn_img.resize(max_px_w, max_px_h, image::imageops::FilterType::Lanczos3);
+
+        let mut png_bytes = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut png_bytes);
+        resized.write_to(&mut cursor, image::ImageFormat::Png)?;
+
+        let b64 = Self::base64_encode(&png_bytes);
+        let chunk_size = 4096;
+        let chunks: Vec<&str> = b64
+            .as_bytes()
+            .chunks(chunk_size)
+            .map(|c| std::str::from_utf8(c).unwrap_or(""))
+            .collect();
+
+        let mut stdout = std::io::stdout().lock();
+        write!(stdout, "\x1b[{};{}H", row, col)?;
+
+        for (i, chunk) in chunks.iter().enumerate() {
+            let is_last = i == chunks.len() - 1;
+            let m = if is_last { 0 } else { 1 };
+            if i == 0 {
+                write!(
+                    stdout,
+                    "\x1b_Ga=T,f=100,t=d,c={},r={},q=2,m={};{}\x1b\\",
+                    cols, rows, m, chunk
+                )?;
+            } else {
+                write!(stdout, "\x1b_Gm={};{}\x1b\\", m, chunk)?;
+            }
+        }
+
+        stdout.flush()?;
+        Ok(())
+    }
+
+    pub fn clear_kitty_graphics() -> Result<()> {
+        let mut stdout = std::io::stdout().lock();
+        write!(stdout, "\x1b_Ga=d,d=a\x1b\\")?;
+        stdout.flush()?;
+        Ok(())
+    }
+
+    fn base64_encode(data: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+        for chunk in data.chunks(3) {
+            let b0 = chunk[0] as usize;
+            let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
+            let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+            let triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[(triple >> 18) & 0x3F] as char);
+            out.push(TABLE[(triple >> 12) & 0x3F] as char);
+            if chunk.len() > 1 {
+                out.push(TABLE[(triple >> 6) & 0x3F] as char);
+            } else {
+                out.push('=');
+            }
+            if chunk.len() > 2 {
+                out.push(TABLE[triple & 0x3F] as char);
+            } else {
+                out.push('=');
+            }
+        }
+        out
     }
 
     fn sharpen_image(img: &image::RgbImage) -> image::RgbImage {
@@ -154,7 +315,6 @@ impl ImageManager {
 
                 let mut new_px = [0u8; 3];
                 for c in 0..3 {
-                    // Unsharp kernel: center*5 - (up + down + left + right)
                     let val = 5 * center[c] as i32
                         - up[c] as i32
                         - down[c] as i32
@@ -168,9 +328,7 @@ impl ImageManager {
         out
     }
 
-    /// Renders photorealistic half-block ANSI pixels if local image exists.
-    /// Uses Lanczos3 sinc resampling, aspect-ratio preservation, and unsharp masking for sharp, unblurred images.
-    /// If no image exists or if the word is abstract, returns an empty vector (no dummy boxes).
+    /// Fallback: Renders photorealistic half-block ANSI pixels when Kitty Graphics Protocol is not available.
     pub fn get_visual_lines(&self, word: &str, _cefr_level: u8, max_w: u16, max_h: u16) -> Vec<Line<'static>> {
         let clean = word.trim().to_lowercase();
         if Self::is_abstract_word(&clean) {
@@ -188,21 +346,15 @@ impl ImageManager {
                 if orig_w > 0.0 && orig_h > 0.0 {
                     let aspect = orig_w / orig_h;
 
-                    // Each character in terminal is roughly 1:2 aspect ratio.
-                    // Using '▀' (half block) gives two vertical pixels per character cell,
-                    // so 1 character cell = 1 pixel wide x 2 pixels tall (1:1 square pixel aspect ratio).
                     let available_w = (max_w as f32).max(24.0).min(68.0);
                     let available_h_chars = (max_h as f32).max(8.0).min(20.0);
                     let available_h_pixels = available_h_chars * 2.0;
 
-                    // Fit within available bounds while strictly maintaining original aspect ratio
                     let (target_w, target_h_pixels) = if available_w / available_h_pixels > aspect {
-                        // Height-constrained
                         let h_px = available_h_pixels;
                         let w_px = (h_px * aspect).round().max(18.0).min(available_w);
                         (w_px as u32, h_px as u32)
                     } else {
-                        // Width-constrained
                         let w_px = available_w;
                         let h_px = (w_px / aspect).round().max(12.0).min(available_h_pixels);
                         (w_px as u32, h_px as u32)
@@ -210,7 +362,6 @@ impl ImageManager {
 
                     let target_h_pixels = (target_h_pixels + 1) & !1;
 
-                    // High-quality Lanczos3 sinc resampling preserves edges and sharp contrasts
                     let resized = image::imageops::resize(
                         &rgb,
                         target_w,
@@ -218,7 +369,6 @@ impl ImageManager {
                         image::imageops::FilterType::Lanczos3,
                     );
 
-                    // Sharpening pass to eliminate any softness/blur from downsampling
                     let sharpened = Self::sharpen_image(&resized);
 
                     let mut lines = Vec::new();
@@ -243,167 +393,6 @@ impl ImageManager {
             }
         }
 
-        // Return empty vector when no real image exists (no dummy ASCII box)
         Vec::new()
-    }
-
-    /// Returns high-contrast Unicode / ASCII block art representation for the vocabulary item.
-    pub fn get_visual_icon(&self, word: &str, cefr_level: u8) -> &'static [&'static str] {
-        let w = word.trim().to_lowercase();
-        match w.as_str() {
-            "apple" => &[
-                "      .---.    ",
-                "     /     \\   ",
-                "    | (•) (•)|  ",
-                "     \\  _  /   ",
-                "      '---'    ",
-            ],
-            "bus" => &[
-                "   .-----------.  ",
-                "   | [ ] [ ] | |  ",
-                "   |---------|-|  ",
-                "   '-(o)---(o)-'  ",
-            ],
-            "house" => &[
-                "       /\\       ",
-                "      /  \\      ",
-                "     /____\\     ",
-                "     | [] |     ",
-                "     |__|_|     ",
-            ],
-            "water" => &[
-                "       ,~.      ",
-                "      /   \\     ",
-                "     (     )    ",
-                "      `---'     ",
-            ],
-            "family" => &[
-                "     o   O   o  ",
-                "    /|\\ /|\\ /|\\ ",
-                "    / \\ / \\ / \\ ",
-            ],
-            "book" => &[
-                "     .-----.    ",
-                "    /     /|    ",
-                "   +-----+ |    ",
-                "   | NIX | /    ",
-                "   +-----+'     ",
-            ],
-            "car" => &[
-                "      .----.    ",
-                "   .-'      '-. ",
-                "   '-(o)---(o)-' ",
-            ],
-            "cat" => &[
-                "     /\\_/\\      ",
-                "    ( o.o )     ",
-                "     > ^ <      ",
-            ],
-            "dog" => &[
-                "     / \\__      ",
-                "    (    @\\___  ",
-                "    /         O ",
-                "   /   (_____/  ",
-            ],
-            "music" => &[
-                "     ♪   ♫      ",
-                "     |   |\\     ",
-                "     |   |      ",
-                "     ●   ●      ",
-            ],
-            "sun" => &[
-                "     \\  |  /    ",
-                "   -- ( O ) --  ",
-                "     /  |  \\    ",
-            ],
-            "tree" => &[
-                "      .&&&.     ",
-                "     &&&&&&&    ",
-                "      '\\ /'     ",
-                "        |       ",
-            ],
-            "coffee" => &[
-                "      ( (       ",
-                "       ) )      ",
-                "     .-----.    ",
-                "     |     |_)  ",
-                "     `-----'    ",
-            ],
-            "money" => &[
-                "    .-------.   ",
-                "    |  [$]  |   ",
-                "    '-------'   ",
-            ],
-            "airport" | "passport" => &[
-                "       _|_      ",
-                "   ---/-o-\\---  ",
-                "      /   \\     ",
-            ],
-            "bicycle" => &[
-                "      __o       ",
-                "    _ \\<,_      ",
-                "   (_)/ (_)     ",
-            ],
-            "hospital" => &[
-                "     +-----+    ",
-                "     | [+] |    ",
-                "     +-----+    ",
-            ],
-            "bridge" => &[
-                "    /\\______/\\  ",
-                "   /__||||||__\\ ",
-                "  ~~~~~~~~~~~~~~~~",
-            ],
-            "message" => &[
-                "    +---------+ ",
-                "    |\\       /| ",
-                "    | +-----+ | ",
-                "    +---------+ ",
-            ],
-            "knowledge" | "technology" | "freedom" => &[
-                "      .---.     ",
-                "     (  *  )    ",
-                "      '-.-'     ",
-                "       /|\\      ",
-            ],
-            _ => match cefr_level {
-                1 => &[
-                    "    ┌─────────┐ ",
-                    "    │ CEFR A1 │ ",
-                    "    │  FOUND. │ ",
-                    "    └─────────┘ ",
-                ],
-                2 => &[
-                    "    ┌─────────┐ ",
-                    "    │ CEFR A2 │ ",
-                    "    │ ELEMENT │ ",
-                    "    └─────────┘ ",
-                ],
-                3 => &[
-                    "    ┌─────────┐ ",
-                    "    │ CEFR B1 │ ",
-                    "    │ INTERM. │ ",
-                    "    └─────────┘ ",
-                ],
-                4 => &[
-                    "    ┌─────────┐ ",
-                    "    │ CEFR B2 │ ",
-                    "    │ FLUENCY │ ",
-                    "    └─────────┘ ",
-                ],
-                5 => &[
-                    "    ┌─────────┐ ",
-                    "    │ CEFR C1 │ ",
-                    "    │ ADVANCE │ ",
-                    "    └─────────┘ ",
-                ],
-                _ => &[
-                    "    ┌─────────┐ ",
-                    "    │ CEFR C2 │ ",
-                    "    │ MASTERY │ ",
-                    "    └─────────┘ ",
-                ],
-            },
-        }
     }
 }
