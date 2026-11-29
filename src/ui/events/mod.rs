@@ -244,6 +244,74 @@ fn handle_eval_keys(state: &mut AppState, key: KeyEvent) {
 }
 
 fn handle_decks_keys(state: &mut AppState, key: KeyEvent) {
+    // 1. Vocabulary Card Editor Modal active
+    if let Some(mut editor) = state.word_editor.take() {
+        if (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s'))
+            || key.code == KeyCode::F(2)
+        {
+            state.word_editor = Some(editor);
+            let _ = state.save_word_editor();
+            return;
+        }
+
+        match key.code {
+            KeyCode::Tab | KeyCode::Down => {
+                editor.field_index = (editor.field_index + 1) % 7;
+                state.word_editor = Some(editor);
+            }
+            KeyCode::BackTab | KeyCode::Up => {
+                editor.field_index = (editor.field_index + 6) % 7;
+                state.word_editor = Some(editor);
+            }
+            KeyCode::Char(c) => {
+                match editor.field_index {
+                    0 => editor.english.push(c),
+                    1 => editor.portuguese.push(c),
+                    2 => editor.phonetic.push(c),
+                    3 => editor.pos.push(c),
+                    4 => editor.definition.push(c),
+                    5 => editor.example.push(c),
+                    6 => {
+                        if c >= '1' && c <= '6' {
+                            editor.cefr_level = c.to_digit(10).unwrap() as u8;
+                        }
+                    }
+                    _ => {}
+                }
+                state.word_editor = Some(editor);
+            }
+            KeyCode::Backspace => {
+                match editor.field_index {
+                    0 => { editor.english.pop(); }
+                    1 => { editor.portuguese.pop(); }
+                    2 => { editor.phonetic.pop(); }
+                    3 => { editor.pos.pop(); }
+                    4 => { editor.definition.pop(); }
+                    5 => { editor.example.pop(); }
+                    _ => {}
+                }
+                state.word_editor = Some(editor);
+            }
+            KeyCode::Enter => {
+                if editor.field_index == 6 {
+                    state.word_editor = Some(editor);
+                    let _ = state.save_word_editor();
+                } else {
+                    editor.field_index += 1;
+                    state.word_editor = Some(editor);
+                }
+            }
+            KeyCode::Esc => {
+                state.word_editor = None;
+            }
+            _ => {
+                state.word_editor = Some(editor);
+            }
+        }
+        return;
+    }
+
+    // 2. New Deck Name Input active
     if state.is_creating_deck {
         match key.code {
             KeyCode::Char(c) => {
@@ -270,35 +338,102 @@ fn handle_decks_keys(state: &mut AppState, key: KeyEvent) {
         return;
     }
 
+    // 3. Normal Decks Navigation
     match key.code {
-        KeyCode::Down | KeyCode::Char('j') => {
+        // Switch between Decks (Left) and Words (Right) panes
+        KeyCode::Tab => {
+            state.deck_pane_focused = !state.deck_pane_focused;
+        }
+
+        // Actions available in both panes
+        KeyCode::Char('a') => {
+            state.open_new_word_editor();
+        }
+
+        // Left Pane: Decks
+        KeyCode::Down | KeyCode::Char('j') if !state.deck_pane_focused => {
             if !state.decks.is_empty() {
                 state.deck_index = (state.deck_index + 1) % state.decks.len();
+                state.deck_word_index = 0;
                 state.refresh_deck_words();
             }
         }
-        KeyCode::Up | KeyCode::Char('k') => {
+        KeyCode::Up | KeyCode::Char('k') if !state.deck_pane_focused => {
             if !state.decks.is_empty() {
                 state.deck_index = (state.deck_index + state.decks.len() - 1) % state.decks.len();
+                state.deck_word_index = 0;
                 state.refresh_deck_words();
             }
         }
-        KeyCode::Char('n') => {
+        KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') if !state.deck_pane_focused => {
+            if !state.deck_words.is_empty() {
+                state.deck_pane_focused = true;
+            }
+        }
+        KeyCode::Char('n') if !state.deck_pane_focused => {
             state.is_creating_deck = true;
             state.new_deck_name.clear();
+        }
+
+        // Right Pane: Words List
+        KeyCode::Down | KeyCode::Char('j') if state.deck_pane_focused => {
+            if !state.deck_words.is_empty() {
+                state.deck_word_index = (state.deck_word_index + 1).min(state.deck_words.len().saturating_sub(1));
+            }
+        }
+        KeyCode::Up | KeyCode::Char('k') if state.deck_pane_focused => {
+            state.deck_word_index = state.deck_word_index.saturating_sub(1);
+        }
+        KeyCode::PageDown if state.deck_pane_focused => {
+            if !state.deck_words.is_empty() {
+                state.deck_word_index = (state.deck_word_index + 10).min(state.deck_words.len().saturating_sub(1));
+            }
+        }
+        KeyCode::PageUp if state.deck_pane_focused => {
+            state.deck_word_index = state.deck_word_index.saturating_sub(10);
+        }
+        KeyCode::Home if state.deck_pane_focused => {
+            state.deck_word_index = 0;
+        }
+        KeyCode::End if state.deck_pane_focused => {
+            if !state.deck_words.is_empty() {
+                state.deck_word_index = state.deck_words.len().saturating_sub(1);
+            }
+        }
+        KeyCode::Left | KeyCode::Char('h') if state.deck_pane_focused => {
+            state.deck_pane_focused = false;
+        }
+        KeyCode::Char('e') | KeyCode::Enter if state.deck_pane_focused => {
+            state.open_edit_word_editor();
+        }
+        KeyCode::Char('p') | KeyCode::Char(' ') if state.deck_pane_focused => {
+            if let Some(word) = state.deck_words.get(state.deck_word_index) {
+                state.audio.play_word(&word.english);
+            }
+        }
+        KeyCode::Char('i') if state.deck_pane_focused => {
+            if let Some(word) = state.deck_words.get(state.deck_word_index) {
+                state.images.open_image(&word.english);
+            }
         }
         KeyCode::Char('d') => {
             if !state.deck_words.is_empty() && state.deck_word_index < state.deck_words.len() {
                 if let Some(deck) = state.decks.get(state.deck_index) {
                     let word = &state.deck_words[state.deck_word_index];
                     let _ = state.db.remove_word_from_deck(deck.id, word.id);
+                    state.refresh_decks();
                     state.refresh_deck_words();
                     state.set_toast("Word removed from deck!");
                 }
             }
         }
+
         KeyCode::Esc => {
-            state.current_screen = Screen::Menu;
+            if state.deck_pane_focused {
+                state.deck_pane_focused = false;
+            } else {
+                state.current_screen = Screen::Menu;
+            }
         }
         _ => {}
     }

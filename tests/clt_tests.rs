@@ -88,6 +88,38 @@ mod tests {
         let decks = HashSet::new();
         let study = db.get_study_cards(CardDirection::PtToEn, &levels, &decks, 10).unwrap();
         assert!(!study.is_empty());
+
+        // Test editing card
+        let word_id = res[0].id;
+        db.update_word(
+            word_id,
+            "bus",
+            "/bʌs/",
+            "noun",
+            "ônibus, coletivo",
+            "A large motor vehicle carrying passengers",
+            "He caught the {word}.",
+            1,
+        ).unwrap();
+
+        let updated = db.search_words("bus").unwrap();
+        assert_eq!(updated[0].portuguese, "ônibus, coletivo");
+
+        // Test adding new word
+        let new_id = db.add_word(
+            "cyberpunk",
+            "/ˈsaɪbərˌpʌŋk/",
+            "noun",
+            "ciberpunk",
+            "A subgenre of science fiction in a dystopian futuristic setting",
+            "He loves {word} stories.",
+            3,
+            true,
+        ).unwrap();
+        assert!(new_id > 0);
+
+        let found_new = db.search_words("cyberpunk").unwrap();
+        assert_eq!(found_new[0].english, "cyberpunk");
     }
 
     #[test]

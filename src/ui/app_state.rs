@@ -31,6 +31,19 @@ pub struct ContentOption {
     pub selected: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct WordEditorState {
+    pub word_id: Option<i64>, // None = creating new, Some(id) = editing existing
+    pub field_index: usize,   // 0: English, 1: Portuguese, 2: Phonetic, 3: POS, 4: Definition, 5: Example, 6: CEFR Level
+    pub english: String,
+    pub portuguese: String,
+    pub phonetic: String,
+    pub pos: String,
+    pub definition: String,
+    pub example: String,
+    pub cefr_level: u8,
+}
+
 pub struct AppState {
     pub db: Database,
     pub config: Config,
@@ -65,6 +78,8 @@ pub struct AppState {
     pub deck_word_index: usize,
     pub is_creating_deck: bool,
     pub new_deck_name: String,
+    pub deck_pane_focused: bool, // false: left (decks list), true: right (words list)
+    pub word_editor: Option<WordEditorState>,
 
     // Search & Browse
     pub search_query: String,
@@ -118,6 +133,8 @@ impl AppState {
             deck_word_index: 0,
             is_creating_deck: false,
             new_deck_name: String::new(),
+            deck_pane_focused: false,
+            word_editor: None,
             search_query: String::new(),
             search_results: Vec::new(),
             search_index: 0,
@@ -160,6 +177,98 @@ impl AppState {
         } else {
             self.deck_words.clear();
         }
+    }
+
+    pub fn open_new_word_editor(&mut self) {
+        let level = if let Some(deck) = self.decks.get(self.deck_index) {
+            match deck.name.as_str() {
+                n if n.contains("A1") => 1,
+                n if n.contains("A2") => 2,
+                n if n.contains("B1") => 3,
+                n if n.contains("B2") => 4,
+                n if n.contains("C1") => 5,
+                n if n.contains("C2") => 6,
+                _ => 1,
+            }
+        } else {
+            1
+        };
+
+        self.word_editor = Some(WordEditorState {
+            word_id: None,
+            field_index: 0,
+            english: String::new(),
+            portuguese: String::new(),
+            phonetic: String::new(),
+            pos: "noun".to_string(),
+            definition: String::new(),
+            example: String::new(),
+            cefr_level: level,
+        });
+    }
+
+    pub fn open_edit_word_editor(&mut self) {
+        if let Some(word) = self.deck_words.get(self.deck_word_index) {
+            self.word_editor = Some(WordEditorState {
+                word_id: Some(word.id),
+                field_index: 0,
+                english: word.english.clone(),
+                portuguese: word.portuguese.clone(),
+                phonetic: word.phonetic.clone(),
+                pos: word.pos.clone(),
+                definition: word.definition.clone(),
+                example: word.example.clone(),
+                cefr_level: word.cefr_level,
+            });
+        }
+    }
+
+    pub fn save_word_editor(&mut self) -> Result<()> {
+        if let Some(editor) = self.word_editor.take() {
+            let eng = editor.english.trim();
+            let pt = editor.portuguese.trim();
+            if eng.is_empty() || pt.is_empty() {
+                self.set_toast("English and Portuguese cannot be empty!");
+                self.word_editor = Some(editor);
+                return Ok(());
+            }
+
+            let def = if editor.definition.trim().is_empty() {
+                format!("Refers to '{}'", eng)
+            } else {
+                editor.definition.trim().to_string()
+            };
+
+            let ex = if editor.example.trim().is_empty() {
+                format!("This is an example with {{word}}.")
+            } else {
+                editor.example.trim().to_string()
+            };
+
+            let pos = if editor.pos.trim().is_empty() { "noun" } else { editor.pos.trim() };
+            let phon = editor.phonetic.trim();
+            let level = editor.cefr_level.clamp(1, 6);
+
+            match editor.word_id {
+                Some(id) => {
+                    self.db.update_word(id, eng, phon, pos, pt, &def, &ex, level)?;
+                    self.set_toast(&format!("Word '{}' updated successfully!", eng));
+                }
+                None => {
+                    let word_id = self.db.add_word(eng, phon, pos, pt, &def, &ex, level, true)?;
+                    if let Some(deck) = self.decks.get(self.deck_index) {
+                        let _ = self.db.add_word_to_deck(deck.id, word_id);
+                    }
+                    self.images.prefetch_async(vec![eng.to_string()]);
+                    self.set_toast(&format!("Word '{}' added successfully!", eng));
+                }
+            }
+
+            self.refresh_decks();
+            self.refresh_deck_words();
+            self.refresh_search();
+        }
+        Ok(())
     }
 
     pub fn refresh_search(&mut self) {

@@ -414,6 +414,39 @@ impl Database {
         Ok(word_id)
     }
 
+    pub fn update_word(
+        &self,
+        id: i64,
+        english: &str,
+        phonetic: &str,
+        pos: &str,
+        portuguese: &str,
+        definition: &str,
+        example: &str,
+        cefr_level: u8,
+    ) -> Result<()> {
+        let norm = normalize_string(portuguese);
+        self.conn.execute(
+            "UPDATE words SET
+                english = ?1,
+                phonetic = ?2,
+                pos = ?3,
+                portuguese = ?4,
+                portuguese_normalized = ?5,
+                definition = ?6,
+                example = ?7,
+                cefr_level = ?8
+             WHERE id = ?9",
+            params![english, phonetic, pos, portuguese, norm, definition, example, cefr_level, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_word(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM words WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
     pub fn delete_custom_word(&self, word_id: i64) -> Result<()> {
         self.conn.execute("DELETE FROM words WHERE id = ?1 AND is_custom = 1", params![word_id])?;
         Ok(())
