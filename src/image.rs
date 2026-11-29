@@ -18,17 +18,42 @@ impl ImageManager {
         Self { image_dir }
     }
 
+    pub fn is_abstract_word(word: &str) -> bool {
+        let clean = word.trim().to_lowercase();
+        const ABSTRACT_WORDS: &[&str] = &[
+            "about", "above", "across", "after", "again", "against", "almost", "already", "also", "although",
+            "always", "am", "among", "and", "another", "any", "are", "around", "as", "at", "back", "be",
+            "because", "been", "before", "behind", "below", "between", "both", "but", "by", "can", "could",
+            "did", "do", "does", "down", "during", "each", "either", "else", "even", "ever", "every", "for",
+            "from", "get", "give", "go", "had", "has", "have", "he", "her", "here", "him", "his", "how", "i",
+            "if", "in", "into", "is", "it", "its", "just", "like", "may", "me", "might", "more", "most", "much",
+            "must", "my", "neither", "never", "no", "nor", "not", "now", "of", "off", "often", "on", "only",
+            "or", "other", "our", "out", "over", "quite", "really", "same", "shall", "she", "should", "since",
+            "so", "some", "still", "such", "than", "that", "the", "their", "them", "then", "there", "these",
+            "they", "this", "those", "though", "through", "till", "to", "too", "under", "until", "up", "upon",
+            "us", "very", "was", "we", "well", "were", "what", "when", "where", "which", "while", "who", "whom",
+            "whose", "why", "will", "with", "within", "without", "would", "yes", "yet", "you", "your"
+        ];
+        ABSTRACT_WORDS.contains(&clean.as_str())
+    }
+
     pub fn get_image_path(&self, word: &str) -> PathBuf {
         let clean = word.trim().to_lowercase();
         self.image_dir.join(format!("{}.jpg", clean))
     }
 
     pub fn has_image(&self, word: &str) -> bool {
+        if Self::is_abstract_word(word) {
+            return false;
+        }
         let p = self.get_image_path(word);
         p.is_file() && std::fs::metadata(&p).map(|m| m.len() > 1000).unwrap_or(false)
     }
 
     pub fn open_image(&self, word: &str) {
+        if Self::is_abstract_word(word) {
+            return;
+        }
         let path = self.get_image_path(word);
         if self.has_image(word) {
             let _ = open::that(&path);
@@ -42,6 +67,9 @@ impl ImageManager {
 
     /// Tries to fetch a real photo for the word from Wikipedia or Wikimedia Commons if not cached locally.
     pub fn ensure_image_downloaded(&self, word: &str) -> bool {
+        if Self::is_abstract_word(word) {
+            return false;
+        }
         if self.has_image(word) {
             return true;
         }
@@ -109,16 +137,21 @@ impl ImageManager {
         false
     }
 
-    /// Renders photorealistic half-block ANSI pixels if local image exists, or high-contrast ASCII art as fallback.
-    pub fn get_visual_lines(&self, word: &str, cefr_level: u8, max_w: u16, max_h: u16) -> Vec<Line<'static>> {
+    /// Renders photorealistic half-block ANSI pixels if local image exists.
+    /// If no image exists or if the word is abstract, returns an empty vector (no dummy boxes).
+    pub fn get_visual_lines(&self, word: &str, _cefr_level: u8, max_w: u16, max_h: u16) -> Vec<Line<'static>> {
         let clean = word.trim().to_lowercase();
+        if Self::is_abstract_word(&clean) {
+            return Vec::new();
+        }
+
         let path = self.get_image_path(&clean);
 
         if self.has_image(&clean) {
             if let Ok(img) = image::open(&path) {
                 let rgb = img.to_rgb8();
-                let width = max_w.min(28).max(16) as u32;
-                let height = max_h.min(6).max(4) as u32;
+                let width = max_w.min(32).max(18) as u32;
+                let height = max_h.min(8).max(5) as u32;
 
                 let resized = image::imageops::resize(
                     &rgb,
@@ -148,9 +181,8 @@ impl ImageManager {
             }
         }
 
-        // Fallback ASCII / Unicode art
-        let icons = self.get_visual_icon(&clean, cefr_level);
-        icons.iter().map(|s| Line::from(Span::raw(*s))).collect()
+        // Return empty vector when no real image exists (no dummy ASCII box)
+        Vec::new()
     }
 
     /// Returns high-contrast Unicode / ASCII block art representation for the vocabulary item.

@@ -141,8 +141,8 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
     let input_p = Paragraph::new(format!(" {}{}", state.user_answer, cursor)).block(input_block);
     f.render_widget(input_p, input_area);
 
-    let (audio_status_text, audio_hint_text) = state.audio.status_text();
-    let visual_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, 28, 6);
+    let has_image = state.images.has_image(&card.word.english);
+    let (audio_status_text, _audio_hint_text) = state.audio.status_text();
 
     // 5. Evaluation Details or Audio/Image Study Platform
     if state.current_screen == Screen::Evaluation {
@@ -153,56 +153,90 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
                 AnswerEvaluation::Incorrect => ("✗ Incorrect", state.theme.error),
             };
 
+            let card_height = if has_image { 14 } else { 8 };
             let eval_chunks = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(5), // Word card & translations
-                    Constraint::Length(3), // Audio & Image Platform bar
-                    Constraint::Length(3), // SM-2 Recall Rating Bar
+                    Constraint::Length(card_height), // National Geographic / Close-up Card layout
+                    Constraint::Length(3),           // Media playback controls
+                    Constraint::Length(3),           // SM-2 Recall Rating Bar
                 ])
                 .split(eval_area);
 
-            // Answer details card
+            // Close-up Card Block (Faithful to Image 4 reference)
             let card_block = Block::default()
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(status_color))
                 .title(Span::styled(format!(" {} ", status_text), Style::default().fg(status_color).add_modifier(Modifier::BOLD)));
 
-            let card_lines = vec![
-                Line::from(vec![
-                    Span::styled(format!(" {} ", card.word.english), Style::default().fg(state.theme.accent).add_modifier(Modifier::BOLD)),
-                    Span::styled(format!("{} ", card.word.phonetic), Style::default().fg(state.theme.accent_secondary)),
-                    Span::styled(format!("[{}] ", card.word.pos), Style::default().fg(state.theme.muted)),
-                    Span::styled(format!("— {}", card.word.portuguese), Style::default().fg(state.theme.fg).add_modifier(Modifier::BOLD)),
-                ]).alignment(Alignment::Center),
-                Line::from(vec![
-                    Span::styled("Def: ", Style::default().fg(state.theme.muted)),
-                    Span::styled(&card.word.definition, Style::default().fg(state.theme.fg)),
-                ]).alignment(Alignment::Center),
-                Line::from(vec![
-                    Span::styled("Ex: ", Style::default().fg(state.theme.muted)),
-                    Span::styled(card.word.example.replace("{word}", &card.word.english), Style::default().fg(state.theme.accent_secondary)),
-                ]).alignment(Alignment::Center),
+            let mut card_lines = Vec::new();
+
+            // 1. Example sentence at top with target word highlighted
+            let ex_display = card.word.example.replace("{word}", &card.word.english);
+            card_lines.push(Line::from(""));
+            card_lines.push(Line::from(vec![
+                Span::styled(format!("  {}  ", ex_display), Style::default().fg(state.theme.fg).add_modifier(Modifier::BOLD)),
+            ]).alignment(Alignment::Center));
+
+            // 2. Definition in cyan / accent
+            card_lines.push(Line::from(vec![
+                Span::styled(format!("  {}  ", card.word.definition), Style::default().fg(state.theme.accent_secondary)),
+            ]).alignment(Alignment::Center));
+
+            // 3. Inline photorealistic image preview (if image exists)
+            if has_image {
+                let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, 30, 6);
+                for il in img_lines {
+                    card_lines.push(il.alignment(Alignment::Center));
+                }
+            }
+
+            // 4. Target word highlighted in badge
+            card_lines.push(Line::from(vec![
+                Span::styled(
+                    format!(" [ {} ] ", card.word.english),
+                    Style::default().fg(state.theme.success).add_modifier(Modifier::BOLD),
+                ),
+            ]).alignment(Alignment::Center));
+
+            // 5. Divider
+            card_lines.push(Line::from(vec![
+                Span::styled("────────────────────────────────────────────────", Style::default().fg(state.theme.border)),
+            ]).alignment(Alignment::Center));
+
+            // 6. Word details: English, Phonetic, POS, Portuguese translation
+            let mut details_spans = vec![
+                Span::styled(format!("{} ", card.word.english), Style::default().fg(state.theme.accent).add_modifier(Modifier::BOLD)),
             ];
+            if !card.word.phonetic.is_empty() {
+                details_spans.push(Span::styled(format!("{} ", card.word.phonetic), Style::default().fg(state.theme.accent_secondary)));
+            }
+            if !card.word.pos.is_empty() {
+                details_spans.push(Span::styled(format!("({}) ", card.word.pos), Style::default().fg(state.theme.muted)));
+            }
+            details_spans.push(Span::styled(format!("— {}", card.word.portuguese), Style::default().fg(state.theme.fg).add_modifier(Modifier::BOLD)));
+
+            card_lines.push(Line::from(details_spans).alignment(Alignment::Center));
 
             let card_p = Paragraph::new(card_lines).block(card_block);
             f.render_widget(card_p, eval_chunks[0]);
 
-            // Audio & Image Control bar during Evaluation
-            let media_line = Line::from(vec![
+            // Media control bar
+            let mut media_spans = vec![
                 Span::styled(format!(" {} ", audio_status_text), Style::default().fg(state.theme.accent).add_modifier(Modifier::BOLD)),
-                Span::styled(format!("{}   ", audio_hint_text), Style::default().fg(state.theme.muted)),
-                Span::styled("│   [ 🖼 Imagem: Local / Online ]  ", Style::default().fg(state.theme.accent_secondary).add_modifier(Modifier::BOLD)),
-                Span::styled("(i: Abrir Foto no Visualizador)", Style::default().fg(state.theme.muted)),
-            ]).alignment(Alignment::Center);
+                Span::styled(format!("(p: Pausar | r: Repetir)   "), Style::default().fg(state.theme.muted)),
+            ];
+            if has_image {
+                media_spans.push(Span::styled("│   [ 🖼 Imagem ] (i: Ver Foto em Alta Resolução)", Style::default().fg(state.theme.accent_secondary).add_modifier(Modifier::BOLD)));
+            }
 
             let media_block = Block::default()
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(state.theme.border))
-                .title(Span::styled(" Plataforma de Áudio & Imagem ", Style::default().fg(state.theme.accent_secondary)));
-            let media_p = Paragraph::new(media_line).block(media_block);
+                .title(Span::styled(" Áudio & Mídia ", Style::default().fg(state.theme.accent_secondary)));
+            let media_p = Paragraph::new(Line::from(media_spans).alignment(Alignment::Center)).block(media_block);
             f.render_widget(media_p, eval_chunks[1]);
 
             // Rating Bar
@@ -248,20 +282,27 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
             f.render_widget(rating_p, eval_chunks[2]);
         }
     } else {
-        // Review Screen: Show Audio indicator + Visual icon representation + Image controls
-        let mut all_visual_lines = Vec::new();
-        for line in visual_lines {
-            all_visual_lines.push(line.alignment(Alignment::Center));
+        // Review Screen: Show inline image preview (if image exists) + Audio status
+        let mut visual_widget_lines = Vec::new();
+
+        if has_image {
+            let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, 32, 6);
+            for line in img_lines {
+                visual_widget_lines.push(line.alignment(Alignment::Center));
+            }
+            visual_widget_lines.push(Line::from(""));
         }
 
-        all_visual_lines.push(Line::from(""));
-        all_visual_lines.push(Line::from(vec![
+        let mut media_status_spans = vec![
             Span::styled(format!(" {} ", audio_status_text), Style::default().fg(state.theme.accent).add_modifier(Modifier::BOLD)),
             Span::styled(format!("(Ctrl+P: Pausar | Ctrl+R: Repetir)   "), Style::default().fg(state.theme.muted)),
-            Span::styled("│   [ 🖼 Imagem Local ] (Ctrl+I / F4: Abrir Foto)", Style::default().fg(state.theme.accent_secondary)),
-        ]).alignment(Alignment::Center));
+        ];
+        if has_image {
+            media_status_spans.push(Span::styled("│   [ 🖼 Imagem Local ] (Ctrl+I / F4: Abrir Foto)", Style::default().fg(state.theme.accent_secondary)));
+        }
 
-        all_visual_lines.push(Line::from(vec![
+        visual_widget_lines.push(Line::from(media_status_spans).alignment(Alignment::Center));
+        visual_widget_lines.push(Line::from(vec![
             Span::styled("Digite a resposta e pressione Enter para validar", Style::default().fg(state.theme.muted)),
         ]).alignment(Alignment::Center));
 
@@ -271,7 +312,7 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
             .border_style(Style::default().fg(state.theme.border))
             .title(Span::styled(" Áudio & Representação Visual ", Style::default().fg(state.theme.accent)));
 
-        let visual_p = Paragraph::new(all_visual_lines).block(visual_block);
+        let visual_p = Paragraph::new(visual_widget_lines).block(visual_block);
         f.render_widget(visual_p, eval_area);
     }
 

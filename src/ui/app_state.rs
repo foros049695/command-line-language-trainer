@@ -166,13 +166,20 @@ impl AppState {
     }
 
     pub fn refresh_content_options(&mut self) {
+        let count_a1 = self.db.get_cefr_word_count(1).unwrap_or(927);
+        let count_a2 = self.db.get_cefr_word_count(2).unwrap_or(760);
+        let count_b1 = self.db.get_cefr_word_count(3).unwrap_or(720);
+        let count_b2 = self.db.get_cefr_word_count(4).unwrap_or(1317);
+        let count_c1 = self.db.get_cefr_word_count(5).unwrap_or(1294);
+        let count_c2 = self.db.get_cefr_word_count(6).unwrap_or(910);
+
         let mut opts = vec![
             ContentOption {
                 id: 1,
                 is_cefr: true,
                 level_or_deck_id: 1,
                 title: "CEFR A1".to_string(),
-                count_label: "1000 words".to_string(),
+                count_label: format!("{} words", count_a1),
                 subtitle: "Beginner".to_string(),
                 selected: true,
             },
@@ -181,7 +188,7 @@ impl AppState {
                 is_cefr: true,
                 level_or_deck_id: 2,
                 title: "CEFR A2".to_string(),
-                count_label: "2000 words".to_string(),
+                count_label: format!("{} words", count_a2),
                 subtitle: "Elementary".to_string(),
                 selected: true,
             },
@@ -190,7 +197,7 @@ impl AppState {
                 is_cefr: true,
                 level_or_deck_id: 3,
                 title: "CEFR B1".to_string(),
-                count_label: "3000 words".to_string(),
+                count_label: format!("{} words", count_b1),
                 subtitle: "Intermediate".to_string(),
                 selected: true,
             },
@@ -199,7 +206,7 @@ impl AppState {
                 is_cefr: true,
                 level_or_deck_id: 4,
                 title: "CEFR B2".to_string(),
-                count_label: "5000 words".to_string(),
+                count_label: format!("{} words", count_b2),
                 subtitle: "Upper-Int.".to_string(),
                 selected: true,
             },
@@ -208,7 +215,7 @@ impl AppState {
                 is_cefr: true,
                 level_or_deck_id: 5,
                 title: "CEFR C1".to_string(),
-                count_label: "8000 words".to_string(),
+                count_label: format!("{} words", count_c1),
                 subtitle: "Advanced".to_string(),
                 selected: false,
             },
@@ -217,7 +224,7 @@ impl AppState {
                 is_cefr: true,
                 level_or_deck_id: 6,
                 title: "CEFR C2".to_string(),
-                count_label: "16000 words".to_string(),
+                count_label: format!("{} words", count_c2),
                 subtitle: "Mastery".to_string(),
                 selected: false,
             },

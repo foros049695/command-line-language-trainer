@@ -152,10 +152,10 @@ pub enum AnswerEvaluation {
 }
 
 pub fn normalize_string(input: &str) -> String {
-    input
+    let s = input
         .trim()
         .to_lowercase()
-        .replace(['.', ',', ';', '!', '?', '-', '_', '(', ')', '"', '\''], "")
+        .replace(['.', ',', ';', '!', '?', '-', '_', '(', ')', '"', '\''], " ")
         .replace('á', "a")
         .replace('à', "a")
         .replace('ã', "a")
@@ -167,7 +167,121 @@ pub fn normalize_string(input: &str) -> String {
         .replace('ô', "o")
         .replace('õ', "o")
         .replace('ú', "u")
-        .replace('ç', "c")
+        .replace('ç', "c");
+    
+    // Collapse multiple spaces
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn strip_prefix(s: &str) -> &str {
+    let trimmed = s.trim();
+    if let Some(rest) = trimmed.strip_prefix("to ") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("a ") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("an ") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("the ") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("o ") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("a ") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("os ") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("as ") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("um ") {
+        rest.trim()
+    } else if let Some(rest) = trimmed.strip_prefix("uma ") {
+        rest.trim()
+    } else {
+        trimmed
+    }
+}
+
+static SYNONYM_CLUSTERS: &[&[&str]] = &[
+    &["de novo", "novamente", "outra vez", "mais uma vez", "repetidamente"],
+    &["acima", "sobre", "em cima", "em cima de", "por cima"],
+    &["adicionar", "acrescentar", "somar", "juntar", "incluir"],
+    &["rapido", "veloz", "depressa", "rapidamente", "ligeiro"],
+    &["ajuda", "socorro", "auxilio", "assistencia", "apoio"],
+    &["ajudar", "auxiliar", "socorrer", "apoiar"],
+    &["comecar", "iniciar", "principiar"],
+    &["terminar", "finalizar", "acabar", "concluir"],
+    &["olhar", "ver", "enxergar", "assistir", "observar"],
+    &["ouvir", "escutar"],
+    &["entender", "compreender", "perceber"],
+    &["lembrar", "recordar"],
+    &["esquecer", "deslembrar"],
+    &["morar", "residir", "habitar", "viver"],
+    &["verdade", "realidade", "fato"],
+    &["mentira", "falsidade"],
+    &["bonito", "lindo", "belo", "formoso"],
+    &["garoto", "menino", "rapaz", "moco"],
+    &["garota", "menina", "moca"],
+    &["responder", "contestar", "replicar"],
+    &["perguntar", "indagar", "questionar", "interrogar"],
+    &["mostrar", "exibir", "apresentar", "demonstrar"],
+    &["esconder", "ocultar"],
+    &["falar", "conversar", "dizer", "discursar"],
+    &["comprar", "adquirir"],
+    &["vender", "comercializar"],
+    &["medo", "receio", "temor", "pavor"],
+    &["feliz", "contente", "alegre", "satisfeito"],
+    &["triste", "chateado", "desanimado", "melancolico"],
+    &["facil", "simples"],
+    &["dificil", "complicado", "arduo", "duro"],
+    &["pequeno", "diminuto", "baixo", "miudo"],
+    &["grande", "enorme", "amplo", "alto", "vasto"],
+    &["sempre", "eternamente", "constantemente"],
+    &["nunca", "jamais"],
+    &["tambem", "igualmente"],
+    &["talvez", "porventura", "quica"],
+    &["bastante", "muito", "demais"],
+    &["pouco", "ligeiramente"],
+    &["casa", "lar", "residencia", "moradia"],
+    &["carro", "automovel", "veiculo"],
+    &["onibus", "autocarro"],
+    &["rua", "estrada", "avenida", "via"],
+    &["cidade", "municipio"],
+    &["pais", "nacao", "patria"],
+    &["comida", "alimento", "refeicao"],
+    &["trabalho", "emprego", "servico", "ocupacao"],
+    &["amigo", "colega", "companheiro"],
+    &["tradicional", "costumeiro", "classico"],
+    &["distinguir", "diferenciar", "discernir", "separar"],
+    &["atividade", "acao", "exercicio", "tarefa"],
+    &["roupa", "roupas", "vestuario", "traje", "veste"],
+    &["idade", "era", "epoca"],
+    &["porque", "pois", "visto que", "ja que"],
+    &["bolha", "borbulha"],
+];
+
+pub fn are_synonyms(a: &str, b: &str) -> bool {
+    let a_clean = normalize_string(strip_prefix(a));
+    let b_clean = normalize_string(strip_prefix(b));
+
+    if a_clean == b_clean {
+        return true;
+    }
+
+    for cluster in SYNONYM_CLUSTERS {
+        let has_a = cluster.iter().any(|syn| {
+            let syn_norm = normalize_string(syn);
+            syn_norm == a_clean || a_clean == normalize_string(strip_prefix(syn))
+        });
+        let has_b = cluster.iter().any(|syn| {
+            let syn_norm = normalize_string(syn);
+            syn_norm == b_clean || b_clean == normalize_string(strip_prefix(syn))
+        });
+
+        if has_a && has_b {
+            return true;
+        }
+    }
+
+    false
 }
 
 pub fn check_answer(user_input: &str, expected: &str, _direction: CardDirection) -> AnswerEvaluation {
@@ -176,24 +290,35 @@ pub fn check_answer(user_input: &str, expected: &str, _direction: CardDirection)
         return AnswerEvaluation::Incorrect;
     }
 
-    // Split multiple expected answers if any (e.g. "onibus; autocarro", "to go / walk")
+    let user_stripped = normalize_string(strip_prefix(&user_norm));
+
+    // Split multiple expected answers if any (e.g. "de novo, novamente, outra vez", "to go / walk")
     let valid_options: Vec<String> = expected
-        .split([';', '/', ','])
+        .split([';', '/', ',', '|'])
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .map(normalize_string)
         .collect();
 
+    // 1. Direct match or synonym equivalence check
     for opt in &valid_options {
-        if user_norm == *opt {
+        let opt_stripped = normalize_string(strip_prefix(opt));
+        if user_norm == *opt || user_stripped == opt_stripped {
             return AnswerEvaluation::Correct;
         }
 
-        // Check typo tolerance using Levenshtein distance
-        let dist = strsim::levenshtein(&user_norm, opt);
-        let max_allowed_typo = if opt.len() <= 3 {
+        if are_synonyms(&user_norm, opt) || are_synonyms(&user_stripped, &opt_stripped) {
+            return AnswerEvaluation::Correct;
+        }
+    }
+
+    // 2. Typo tolerance check with Levenshtein distance
+    for opt in &valid_options {
+        let opt_stripped = normalize_string(strip_prefix(opt));
+        let dist = strsim::levenshtein(&user_stripped, &opt_stripped).min(strsim::levenshtein(&user_norm, opt));
+        let max_allowed_typo = if opt_stripped.len() <= 3 {
             0
-        } else if opt.len() <= 6 {
+        } else if opt_stripped.len() <= 6 {
             1
         } else {
             2
@@ -205,4 +330,39 @@ pub fn check_answer(user_input: &str, expected: &str, _direction: CardDirection)
     }
 
     AnswerEvaluation::Incorrect
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_synonym_novamente_de_novo() {
+        let res = check_answer("novamente", "de novo", CardDirection::EnToPt);
+        assert_eq!(res, AnswerEvaluation::Correct);
+
+        let res2 = check_answer("de novo", "novamente", CardDirection::EnToPt);
+        assert_eq!(res2, AnswerEvaluation::Correct);
+
+        let res3 = check_answer("outra vez", "de novo, novamente", CardDirection::EnToPt);
+        assert_eq!(res3, AnswerEvaluation::Correct);
+    }
+
+    #[test]
+    fn test_synonym_above_sobre_acima() {
+        let res = check_answer("acima", "sobre", CardDirection::EnToPt);
+        assert_eq!(res, AnswerEvaluation::Correct);
+
+        let res2 = check_answer("sobre", "acima", CardDirection::EnToPt);
+        assert_eq!(res2, AnswerEvaluation::Correct);
+    }
+
+    #[test]
+    fn test_synonym_add_adicionar_acrescentar() {
+        let res = check_answer("acrescentar", "adicionar", CardDirection::EnToPt);
+        assert_eq!(res, AnswerEvaluation::Correct);
+
+        let res2 = check_answer("somar", "adicionar", CardDirection::EnToPt);
+        assert_eq!(res2, AnswerEvaluation::Correct);
+    }
 }

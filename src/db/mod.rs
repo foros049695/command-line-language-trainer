@@ -434,6 +434,15 @@ impl Database {
         Ok(())
     }
 
+    pub fn get_cefr_word_count(&self, level: u8) -> Result<i64> {
+        let count: i64 = self.conn.query_row(
+            "SELECT count(*) FROM words WHERE cefr_level = ?1",
+            params![level],
+            |r| r.get(0),
+        )?;
+        Ok(count)
+    }
+
     // ==========================================
     // Decks
     // ==========================================
