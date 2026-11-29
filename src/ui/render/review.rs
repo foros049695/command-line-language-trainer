@@ -142,7 +142,7 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
     f.render_widget(input_p, input_area);
 
     let (audio_status_text, audio_hint_text) = state.audio.status_text();
-    let visual_icon = state.images.get_visual_icon(&card.word.english, card.word.cefr_level);
+    let visual_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, 28, 6);
 
     // 5. Evaluation Details or Audio/Image Study Platform
     if state.current_screen == Screen::Evaluation {
@@ -249,19 +249,19 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
         }
     } else {
         // Review Screen: Show Audio indicator + Visual icon representation + Image controls
-        let mut visual_lines = Vec::new();
-        for line in visual_icon {
-            visual_lines.push(Line::from(Span::styled(*line, Style::default().fg(state.theme.accent_secondary))).alignment(Alignment::Center));
+        let mut all_visual_lines = Vec::new();
+        for line in visual_lines {
+            all_visual_lines.push(line.alignment(Alignment::Center));
         }
 
-        visual_lines.push(Line::from(""));
-        visual_lines.push(Line::from(vec![
+        all_visual_lines.push(Line::from(""));
+        all_visual_lines.push(Line::from(vec![
             Span::styled(format!(" {} ", audio_status_text), Style::default().fg(state.theme.accent).add_modifier(Modifier::BOLD)),
             Span::styled(format!("(Ctrl+P: Pausar | Ctrl+R: Repetir)   "), Style::default().fg(state.theme.muted)),
             Span::styled("│   [ 🖼 Imagem Local ] (Ctrl+I / F4: Abrir Foto)", Style::default().fg(state.theme.accent_secondary)),
         ]).alignment(Alignment::Center));
 
-        visual_lines.push(Line::from(vec![
+        all_visual_lines.push(Line::from(vec![
             Span::styled("Digite a resposta e pressione Enter para validar", Style::default().fg(state.theme.muted)),
         ]).alignment(Alignment::Center));
 
@@ -271,7 +271,7 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
             .border_style(Style::default().fg(state.theme.border))
             .title(Span::styled(" Áudio & Representação Visual ", Style::default().fg(state.theme.accent)));
 
-        let visual_p = Paragraph::new(visual_lines).block(visual_block);
+        let visual_p = Paragraph::new(all_visual_lines).block(visual_block);
         f.render_widget(visual_p, eval_area);
     }
 
