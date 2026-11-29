@@ -137,7 +137,39 @@ impl ImageManager {
         false
     }
 
+    fn sharpen_image(img: &image::RgbImage) -> image::RgbImage {
+        let (w, h) = (img.width(), img.height());
+        if w < 3 || h < 3 {
+            return img.clone();
+        }
+
+        let mut out = img.clone();
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                let center = img.get_pixel(x, y);
+                let up = img.get_pixel(x, y - 1);
+                let down = img.get_pixel(x, y + 1);
+                let left = img.get_pixel(x - 1, y);
+                let right = img.get_pixel(x + 1, y);
+
+                let mut new_px = [0u8; 3];
+                for c in 0..3 {
+                    // Unsharp kernel: center*5 - (up + down + left + right)
+                    let val = 5 * center[c] as i32
+                        - up[c] as i32
+                        - down[c] as i32
+                        - left[c] as i32
+                        - right[c] as i32;
+                    new_px[c] = val.clamp(0, 255) as u8;
+                }
+                out.put_pixel(x, y, image::Rgb(new_px));
+            }
+        }
+        out
+    }
+
     /// Renders photorealistic half-block ANSI pixels if local image exists.
+    /// Uses Lanczos3 sinc resampling, aspect-ratio preservation, and unsharp masking for sharp, unblurred images.
     /// If no image exists or if the word is abstract, returns an empty vector (no dummy boxes).
     pub fn get_visual_lines(&self, word: &str, _cefr_level: u8, max_w: u16, max_h: u16) -> Vec<Line<'static>> {
         let clean = word.trim().to_lowercase();
@@ -150,33 +182,63 @@ impl ImageManager {
         if self.has_image(&clean) {
             if let Ok(img) = image::open(&path) {
                 let rgb = img.to_rgb8();
-                let width = max_w.min(32).max(18) as u32;
-                let height = max_h.min(8).max(5) as u32;
+                let orig_w = rgb.width() as f32;
+                let orig_h = rgb.height() as f32;
 
-                let resized = image::imageops::resize(
-                    &rgb,
-                    width,
-                    height * 2,
-                    image::imageops::FilterType::Triangle,
-                );
+                if orig_w > 0.0 && orig_h > 0.0 {
+                    let aspect = orig_w / orig_h;
 
-                let mut lines = Vec::new();
-                for y in (0..height * 2).step_by(2) {
-                    let mut spans = Vec::new();
-                    for x in 0..width {
-                        let top = resized.get_pixel(x, y);
-                        let bot = resized.get_pixel(x, y + 1);
+                    // Each character in terminal is roughly 1:2 aspect ratio.
+                    // Using '▀' (half block) gives two vertical pixels per character cell,
+                    // so 1 character cell = 1 pixel wide x 2 pixels tall (1:1 square pixel aspect ratio).
+                    let available_w = (max_w as f32).max(24.0).min(68.0);
+                    let available_h_chars = (max_h as f32).max(8.0).min(20.0);
+                    let available_h_pixels = available_h_chars * 2.0;
 
-                        let fg = Color::Rgb(top[0], top[1], top[2]);
-                        let bg = Color::Rgb(bot[0], bot[1], bot[2]);
+                    // Fit within available bounds while strictly maintaining original aspect ratio
+                    let (target_w, target_h_pixels) = if available_w / available_h_pixels > aspect {
+                        // Height-constrained
+                        let h_px = available_h_pixels;
+                        let w_px = (h_px * aspect).round().max(18.0).min(available_w);
+                        (w_px as u32, h_px as u32)
+                    } else {
+                        // Width-constrained
+                        let w_px = available_w;
+                        let h_px = (w_px / aspect).round().max(12.0).min(available_h_pixels);
+                        (w_px as u32, h_px as u32)
+                    };
 
-                        spans.push(Span::styled("▀", Style::default().fg(fg).bg(bg)));
+                    let target_h_pixels = (target_h_pixels + 1) & !1;
+
+                    // High-quality Lanczos3 sinc resampling preserves edges and sharp contrasts
+                    let resized = image::imageops::resize(
+                        &rgb,
+                        target_w,
+                        target_h_pixels,
+                        image::imageops::FilterType::Lanczos3,
+                    );
+
+                    // Sharpening pass to eliminate any softness/blur from downsampling
+                    let sharpened = Self::sharpen_image(&resized);
+
+                    let mut lines = Vec::new();
+                    for y in (0..target_h_pixels).step_by(2) {
+                        let mut spans = Vec::new();
+                        for x in 0..target_w {
+                            let top = sharpened.get_pixel(x, y);
+                            let bot = sharpened.get_pixel(x, y + 1);
+
+                            let fg = Color::Rgb(top[0], top[1], top[2]);
+                            let bg = Color::Rgb(bot[0], bot[1], bot[2]);
+
+                            spans.push(Span::styled("▀", Style::default().fg(fg).bg(bg)));
+                        }
+                        lines.push(Line::from(spans));
                     }
-                    lines.push(Line::from(spans));
-                }
 
-                if !lines.is_empty() {
-                    return lines;
+                    if !lines.is_empty() {
+                        return lines;
+                    }
                 }
             }
         }

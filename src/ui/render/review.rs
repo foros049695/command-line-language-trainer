@@ -153,7 +153,15 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
                 AnswerEvaluation::Incorrect => ("✗ Incorrect", state.theme.error),
             };
 
-            let card_height = if has_image { 14 } else { 8 };
+            let avail_card_h = eval_area.height.saturating_sub(6);
+            let (card_height, img_h, img_w) = if has_image {
+                let ch = avail_card_h.min(28).max(18);
+                let ih = ch.saturating_sub(10).min(18).max(8);
+                let iw = eval_area.width.saturating_sub(12).min(68).max(30);
+                (ch, ih, iw)
+            } else {
+                (8, 0, 0)
+            };
             let eval_chunks = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
@@ -186,7 +194,7 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
 
             // 3. Inline photorealistic image preview (if image exists)
             if has_image {
-                let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, 30, 6);
+                let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, img_w, img_h);
                 for il in img_lines {
                     card_lines.push(il.alignment(Alignment::Center));
                 }
@@ -286,7 +294,9 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
         let mut visual_widget_lines = Vec::new();
 
         if has_image {
-            let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, 32, 6);
+            let img_h = eval_area.height.saturating_sub(6).min(18).max(8);
+            let img_w = eval_area.width.saturating_sub(12).min(68).max(30);
+            let img_lines = state.images.get_visual_lines(&card.word.english, card.word.cefr_level, img_w, img_h);
             for line in img_lines {
                 visual_widget_lines.push(line.alignment(Alignment::Center));
             }
