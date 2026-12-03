@@ -141,8 +141,8 @@ pub fn render_review(f: &mut Frame, state: &AppState) {
     let input_p = Paragraph::new(format!(" {}{}", state.user_answer, cursor)).block(input_block);
     f.render_widget(input_p, input_area);
 
-    let has_image = state.images.has_image(&card.word.english);
-    if !has_image && !crate::image::ImageManager::is_abstract_word(&card.word.english) {
+    let has_image = state.images.has_image_for(&card.word.english, &card.word.pos);
+    if !has_image && crate::image::ImageManager::is_visualizable(&card.word.english, &card.word.pos) {
         state.images.prefetch_async(vec![card.word.english.clone()]);
     }
     let is_kitty = crate::image::ImageManager::supports_kitty_graphics();

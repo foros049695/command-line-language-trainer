@@ -400,8 +400,13 @@ impl AppState {
             self.audio.play_word(&first_card.word.english);
         }
 
-        // Prefetch images for all session cards in the background
-        let session_words: Vec<String> = self.study_cards.iter().map(|c| c.word.english.clone()).collect();
+        // Prefetch images for visualizable session cards in the background
+        let session_words: Vec<String> = self
+            .study_cards
+            .iter()
+            .filter(|c| crate::image::ImageManager::is_visualizable(&c.word.english, &c.word.pos))
+            .map(|c| c.word.english.clone())
+            .collect();
         self.images.prefetch_async(session_words);
 
         Ok(true)
@@ -453,7 +458,9 @@ impl AppState {
         } else {
             if let Some(next_card) = self.study_cards.get(self.study_index) {
                 self.audio.play_word(&next_card.word.english);
-                if !self.images.has_image(&next_card.word.english) {
+                if crate::image::ImageManager::is_visualizable(&next_card.word.english, &next_card.word.pos)
+                    && !self.images.has_image(&next_card.word.english)
+                {
                     self.images.prefetch_async(vec![next_card.word.english.clone()]);
                 }
             }

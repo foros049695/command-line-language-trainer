@@ -3,8 +3,10 @@ use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
 };
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KittyImagePlacement {
@@ -18,6 +20,8 @@ pub struct KittyImagePlacement {
 #[derive(Clone)]
 pub struct ImageManager {
     image_dir: PathBuf,
+    in_flight: Arc<Mutex<HashSet<String>>>,
+    attempted_failed: Arc<Mutex<HashSet<String>>>,
 }
 
 impl ImageManager {
@@ -27,26 +31,75 @@ impl ImageManager {
             .join("clt")
             .join("images");
         let _ = std::fs::create_dir_all(&image_dir);
-        Self { image_dir }
+        Self {
+            image_dir,
+            in_flight: Arc::new(Mutex::new(HashSet::new())),
+            attempted_failed: Arc::new(Mutex::new(HashSet::new())),
+        }
     }
 
     pub fn is_abstract_word(word: &str) -> bool {
         let clean = word.trim().to_lowercase();
         const ABSTRACT_WORDS: &[&str] = &[
-            "about", "above", "across", "after", "again", "against", "almost", "already", "also", "although",
-            "always", "am", "among", "and", "another", "any", "are", "around", "as", "at", "back", "be",
-            "because", "been", "before", "behind", "below", "between", "both", "but", "by", "can", "could",
-            "did", "do", "does", "down", "during", "each", "either", "else", "even", "ever", "every", "for",
-            "from", "get", "give", "go", "had", "has", "have", "he", "her", "here", "him", "his", "how", "i",
-            "if", "in", "into", "is", "it", "its", "just", "like", "may", "me", "might", "more", "most", "much",
-            "must", "my", "neither", "never", "no", "nor", "not", "now", "of", "off", "often", "on", "only",
-            "or", "other", "our", "out", "over", "quite", "really", "same", "shall", "she", "should", "since",
-            "so", "some", "still", "such", "than", "that", "the", "their", "them", "then", "there", "these",
-            "they", "this", "those", "though", "through", "till", "to", "too", "under", "until", "up", "upon",
-            "us", "very", "was", "we", "well", "were", "what", "when", "where", "which", "while", "who", "whom",
-            "whose", "why", "will", "with", "within", "without", "would", "yes", "yet", "you", "your"
+            "a.m.", "ability", "able", "about", "above", "according", "according to", "accordingly",
+            "across", "actually", "after", "again", "against", "almost", "already", "alright", "also",
+            "although", "always", "am", "among", "an", "and", "another", "any", "anyway", "apparently",
+            "approximately", "are", "around", "as", "at", "back", "basically", "be", "because", "been",
+            "before", "behind", "below", "between", "both", "but", "by", "can", "certainly", "clearly",
+            "completely", "consequently", "could", "definitely", "did", "directly", "do", "does", "down",
+            "during", "each", "effectively", "either", "else", "especially", "essentially", "even",
+            "eventually", "ever", "every", "exactly", "extremely", "fairly", "finally", "for",
+            "frequently", "from", "generally", "get", "give", "go", "gradually", "greatly", "had",
+            "hardly", "has", "have", "he", "her", "here", "him", "his", "hopefully", "how", "i", "if",
+            "immediately", "importantly", "in", "increasingly", "indeed", "initially", "instead", "into",
+            "is", "it", "its", "just", "largely", "lately", "like", "likely", "literally", "mainly",
+            "may", "me", "meanwhile", "merely", "might", "more", "most", "mostly", "much", "must", "my",
+            "namely", "naturally", "nearly", "necessarily", "neither", "never", "nevertheless", "no",
+            "nonetheless", "nor", "normally", "not", "now", "o'clock", "obviously", "occasionally", "of",
+            "off", "often", "ok", "okay", "on", "only", "or", "originally", "other", "otherwise", "our",
+            "out", "over", "overall", "p.m.", "particularly", "partly", "perhaps", "possibly",
+            "presumably", "previously", "primarily", "probably", "properly", "quite", "rarely", "rather",
+            "readily", "really", "recently", "regardless", "relatively", "remarkably", "respectively",
+            "roughly", "same", "scarcely", "seemingly", "seldom", "seriously", "shall", "she", "should",
+            "significantly", "similarly", "simply", "since", "slightly", "so", "solely", "some",
+            "somewhat", "specifically", "still", "strongly", "subsequently", "such", "suddenly",
+            "sufficiently", "supposedly", "surely", "technically", "temporarily", "than", "that", "the",
+            "their", "them", "then", "there", "therefore", "these", "they", "this", "thoroughly", "those",
+            "though", "through", "thus", "till", "to", "too", "totally", "truly", "typically",
+            "ultimately", "under", "undoubtedly", "unfortunately", "unlikely", "until", "up", "upon",
+            "us", "usually", "very", "virtually", "was", "we", "well", "were", "what", "when", "where",
+            "which", "while", "who", "whom", "whose", "why", "widely", "will", "with", "within",
+            "without", "would", "yes", "yet", "you", "your"
         ];
         ABSTRACT_WORDS.contains(&clean.as_str()) || clean.len() <= 2
+    }
+
+    pub fn is_visualizable(word: &str, pos: &str) -> bool {
+        if Self::is_abstract_word(word) {
+            return false;
+        }
+        let pos_clean = pos.trim().to_lowercase();
+        if pos_clean.is_empty() {
+            return true;
+        }
+        let tokens: Vec<&str> = pos_clean
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if tokens.is_empty() {
+            return true;
+        }
+        // Only skip if ALL POS tags are non-visual grammatical categories
+        let all_non_visual = tokens.iter().all(|t| {
+            matches!(
+                *t,
+                "adv" | "adverb" | "prep" | "preposition" | "conj" | "conjunction"
+                    | "pron" | "pronoun" | "det" | "determiner" | "article"
+                    | "interj" | "interjection" | "part" | "auxiliary" | "modal"
+            )
+        });
+        !all_non_visual
     }
 
     pub fn get_image_path(&self, word: &str) -> PathBuf {
@@ -62,6 +115,13 @@ impl ImageManager {
         p.is_file() && std::fs::metadata(&p).map(|m| m.len() > 1000).unwrap_or(false)
     }
 
+    pub fn has_image_for(&self, word: &str, pos: &str) -> bool {
+        if !Self::is_visualizable(word, pos) {
+            return false;
+        }
+        self.has_image(word)
+    }
+
     pub fn open_image(&self, word: &str) {
         if Self::is_abstract_word(word) {
             return;
@@ -70,7 +130,6 @@ impl ImageManager {
         if self.has_image(word) {
             let _ = open::that(&path);
         } else {
-            // Attempt to download then open
             if self.ensure_image_downloaded(word) {
                 let _ = open::that(&path);
             }
@@ -78,15 +137,94 @@ impl ImageManager {
     }
 
     pub fn prefetch_async(&self, words: Vec<String>) {
+        let to_fetch: Vec<String> = {
+            let mut in_flight = self.in_flight.lock().unwrap();
+            let failed = self.attempted_failed.lock().unwrap();
+            let mut list = Vec::new();
+            for w in words {
+                let clean = w.trim().to_lowercase();
+                if clean.is_empty()
+                    || Self::is_abstract_word(&clean)
+                    || self.has_image(&clean)
+                    || in_flight.contains(&clean)
+                    || failed.contains(&clean)
+                {
+                    continue;
+                }
+                in_flight.insert(clean.clone());
+                list.push(w);
+            }
+            list
+        };
+
+        if to_fetch.is_empty() {
+            return;
+        }
+
         let mgr = self.clone();
         std::thread::spawn(move || {
-            for w in words {
-                let _ = mgr.ensure_image_downloaded(&w);
+            for w in to_fetch {
+                let clean = w.trim().to_lowercase();
+                let ok = mgr.ensure_image_downloaded(&w);
+                {
+                    let mut in_flight = mgr.in_flight.lock().unwrap();
+                    in_flight.remove(&clean);
+                }
+                if !ok {
+                    let mut failed = mgr.attempted_failed.lock().unwrap();
+                    failed.insert(clean);
+                }
             }
         });
     }
 
-    /// Tries to fetch a real photo for the word from Wikipedia or Wikimedia Commons if not cached locally.
+    fn is_bad_wiki_summary(word: &str, json: &serde_json::Value) -> bool {
+        if json["type"].as_str() == Some("disambiguation") {
+            return true;
+        }
+        // For lowercase common words, reject people/media/place articles that aren't the concept
+        let is_proper = word.chars().next().map(|c| c.is_uppercase()).unwrap_or(false);
+        if !is_proper {
+            if let Some(desc) = json["description"].as_str() {
+                let d = desc.to_lowercase();
+                const BAD_DESCS: &[&str] = &[
+                    "film", "album", "song", "single by", "band", "singer", "musician",
+                    "rapper", "actor", "actress", "writer", "author", "politician",
+                    "footballer", "player", "novel", "book by", "television", "tv series",
+                    "video game", "surname", "given name", "commune in", "village in",
+                    "municipality", "populated place", "disambiguation", "comics", "manga",
+                    "episode", "software", "company", "brand",
+                ];
+                if BAD_DESCS.iter().any(|b| d.contains(b)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn download_valid_image(url: &str, target: &Path) -> bool {
+        let lower_url = url.to_lowercase();
+        if lower_url.ends_with(".svg") || lower_url.ends_with(".pdf") || lower_url.ends_with(".djvu") {
+            return false;
+        }
+        if let Ok(img_resp) = ureq::get(url)
+            .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project; mailto:contact@nix.project)")
+            .timeout(std::time::Duration::from_secs(5))
+            .call()
+        {
+            let mut bytes = Vec::new();
+            if std::io::Read::read_to_end(&mut img_resp.into_reader(), &mut bytes).is_ok()
+                && bytes.len() > 2000
+                && image::load_from_memory(&bytes).is_ok()
+            {
+                return std::fs::write(target, &bytes).is_ok();
+            }
+        }
+        false
+    }
+
+    /// Tries to fetch a verified photo for the word from Wikipedia or Wikimedia Commons if not cached locally.
     pub fn ensure_image_downloaded(&self, word: &str) -> bool {
         if Self::is_abstract_word(word) {
             return false;
@@ -99,21 +237,12 @@ impl ImageManager {
         let target = self.get_image_path(&clean);
 
         let mut candidates = vec![clean.clone()];
-        if clean.contains(' ') {
-            let parts: Vec<&str> = clean.split_whitespace().collect();
-            if let Some(first) = parts.first() {
-                candidates.push(first.to_string());
-            }
-            if let Some(last) = parts.last() {
-                candidates.push(last.to_string());
-            }
-        }
-        if clean.ends_with("ing") && clean.len() > 4 {
+        if clean.ends_with("ing") && clean.len() > 5 && !clean.contains(' ') {
             candidates.push(clean[..clean.len() - 3].to_string());
         }
 
         for cand in candidates {
-            // 1. Wikipedia Summary
+            // 1. Wikipedia Summary (with disambiguation & media/person filtering)
             let wiki_slug = cand.replace(' ', "_");
             let wiki_url = format!("https://en.wikipedia.org/api/rest_v1/page/summary/{}", wiki_slug);
             if let Ok(resp) = ureq::get(&wiki_url)
@@ -122,49 +251,58 @@ impl ImageManager {
                 .call()
             {
                 if let Ok(json) = resp.into_json::<serde_json::Value>() {
-                    if let Some(src) = json["thumbnail"]["source"].as_str().or_else(|| json["originalimage"]["source"].as_str()) {
-                        if let Ok(img_resp) = ureq::get(src)
-                            .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project)")
-                            .timeout(std::time::Duration::from_secs(4))
-                            .call()
+                    if !Self::is_bad_wiki_summary(word.trim(), &json) {
+                        if let Some(src) = json["thumbnail"]["source"]
+                            .as_str()
+                            .or_else(|| json["originalimage"]["source"].as_str())
                         {
-                            let mut bytes = Vec::new();
-                            if std::io::Read::read_to_end(&mut img_resp.into_reader(), &mut bytes).is_ok() && bytes.len() > 1000 {
-                                if std::fs::write(&target, &bytes).is_ok() {
-                                    return true;
-                                }
+                            if Self::download_valid_image(src, &target) {
+                                return true;
                             }
                         }
                     }
                 }
             }
 
-            // 2. Wikimedia Commons search
-            let comm_query = cand.replace(' ', "+");
+            // 2. Wikimedia Commons search (bitmap only, JPEG/PNG >= 200x200, no logos/icons)
+            let comm_query = format!("{} filetype:bitmap", cand).replace(' ', "+");
             let commons_url = format!(
-                "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrnamespace=6&gsrlimit=1&prop=imageinfo&iiprop=url&iiurlwidth=600&format=json",
+                "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=600&format=json",
                 comm_query
             );
             if let Ok(resp) = ureq::get(&commons_url)
-                .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project)")
+                .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project; mailto:contact@nix.project)")
                 .timeout(std::time::Duration::from_secs(3))
                 .call()
             {
                 if let Ok(json) = resp.into_json::<serde_json::Value>() {
                     if let Some(pages) = json["query"]["pages"].as_object() {
                         for (_k, v) in pages {
-                            if let Some(thumb) = v["imageinfo"][0]["thumburl"].as_str().or_else(|| v["imageinfo"][0]["url"].as_str()) {
-                                if let Ok(img_resp) = ureq::get(thumb)
-                                    .set("User-Agent", "CLT-Trainer/1.0 (clt@nix.project)")
-                                    .timeout(std::time::Duration::from_secs(4))
-                                    .call()
-                                {
-                                    let mut bytes = Vec::new();
-                                    if std::io::Read::read_to_end(&mut img_resp.into_reader(), &mut bytes).is_ok() && bytes.len() > 1000 {
-                                        if std::fs::write(&target, &bytes).is_ok() {
-                                            return true;
-                                        }
-                                    }
+                            let title = v["title"].as_str().unwrap_or("").to_lowercase();
+                            if title.contains("logo")
+                                || title.contains("icon")
+                                || title.contains("signature")
+                                || title.contains("coat_of_arms")
+                                || title.contains("coat of arms")
+                            {
+                                continue;
+                            }
+                            let info = &v["imageinfo"][0];
+                            let mime = info["mime"].as_str().unwrap_or("");
+                            if mime != "image/jpeg" && mime != "image/png" {
+                                continue;
+                            }
+                            let w = info["width"].as_u64().unwrap_or(0);
+                            let h = info["height"].as_u64().unwrap_or(0);
+                            if w < 200 || h < 200 {
+                                continue;
+                            }
+                            if let Some(thumb) = info["thumburl"]
+                                .as_str()
+                                .or_else(|| info["url"].as_str())
+                            {
+                                if Self::download_valid_image(thumb, &target) {
+                                    return true;
                                 }
                             }
                         }
